@@ -307,7 +307,7 @@ const notInstalledClaude = backendResolution.unavailable
   ? 'Claude CLI not installed (see https://claude.com/claude-code) and Antigravity CLI (agy) not found on PATH, or set CLAUDE_REVIEW_GATE=off to disable this gate.'
   : withAlt('Claude CLI not installed (see https://claude.com/claude-code), or set CLAUDE_REVIEW_GATE=off to disable this gate.');
 
-if (bin === null) {
+if (backendResolution.unavailable || bin === null) {
   emitSkip(backendResolution.unavailable ? notInstalledClaude : withAlt('Claude CLI not found in an absolute PATH directory.'));
 }
 

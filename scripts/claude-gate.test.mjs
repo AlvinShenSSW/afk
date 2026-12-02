@@ -1261,10 +1261,38 @@ test('claude gate on agy produces a valid review receipt matching model-select -
         receiptPaths: [receiptDir],
         cwd: realRepo,
       });
-      assert.equal(check.consistent, true, JSON.stringify(check, null, 2));
+    assert.equal(check.consistent, true, JSON.stringify(check, null, 2));
       assert.equal(check.allRequiredApproved, true);
     } finally {
       rmSync(join(realRepo, '.afk'), { recursive: true, force: true });
     }
   });
+});
+
+test('unavailable auto-resolution never spawns an unprobed executable from a relative PATH entry', {
+  skip: process.platform === 'win32' ? 'POSIX relative PATH entry test' : false,
+}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-rel-path-'));
+  try {
+    const relTools = join(repoRoot, 'rel-tools-f1');
+    mkdirSync(relTools, { recursive: true });
+    const marker = join(dir, 'spawned');
+    const fakeClaude = join(relTools, 'claude');
+    writeFileSync(fakeClaude, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+    chmodSync(fakeClaude, 0o755);
+
+    try {
+      const res = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+        env: { PATH: './rel-tools-f1:/usr/bin:/bin' },
+      });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      assert.match(res.stdout, /SKIPPED: Claude CLI not installed .* and Antigravity CLI \(agy\) not found/);
+      assert.equal(existsSync(marker), false, 'unprobed relative-PATH binary must not execute');
+    } finally {
+      rmSync(relTools, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
