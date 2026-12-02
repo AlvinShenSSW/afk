@@ -69,8 +69,8 @@ legacy-, or built-in-sourced profile keeps live-config behavior: editing the
 always. A mid-run message that mentions a flag token without re-entering
 kickoff is conversation, never a silent re-resolve.
 
-**Per-run qualifiers.** Codex and Claude role flags may carry adjacent model
-and effort tokens in either order. Resolve them with
+**Per-run qualifiers.** Codex, Claude and Gemini role flags may carry adjacent
+model and effort tokens in either order (`-gemini carbon high`). Resolve them with
 `node "<plugin-root>/lib/gate/model-select.mjs" --family <family> --qualifiers
 <tokens...>`; resolve the plugin root using the canonical
 [environment procedure](environment.md#bundled-helper-location), including upgrade

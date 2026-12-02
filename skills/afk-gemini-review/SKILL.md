@@ -20,8 +20,9 @@ For standalone review, run only the requested gate and return its verdict.
 Follow [external review](../afk/references/external-review.md) for the distinction
 between standalone invocation and driver-managed AFK sequencing.
 
-An optional independent review by Gemini 4 Argon (`gemini-4-argon-high`)
-through the operator's signed-in Antigravity CLI (`agy`). No API key is used.
+An optional independent review by Gemini 4 Neon (`gemini-4-neon-high`) — or
+Carbon or Hydrogen at a chosen effort — through the operator's signed-in
+Antigravity CLI (`agy`). No API key is used.
 Run it only when an explicit `.afk/config.md` `gates:` or `priority:` profile
 selects Gemini, or when the operator invokes this skill directly. Never use it
 when Gemini wrote the change or already occupies another ordered role.
@@ -52,8 +53,10 @@ node "<helper-dir>/gemini-gate.mjs"
 
 Run it in the background with a generous timeout and save stdout for the run
 record. Pass through `--base <branch>`, `--commit <sha>`, `--uncommitted`, or
-`--design <path>`. Use `--print-args` for the resolved argv or `--print-prompt`
-for the prompt without a model call. Do not poll in a sleep loop.
+`--design <path>`. Select a model with `--model neon|carbon|hydrogen` (or a
+full `gemini-*` ID) and `--effort low|medium|high|xhigh|max`. Use
+`--print-args` for the resolved argv or `--print-prompt` for the prompt without
+a model call. Do not poll in a sleep loop.
 
 Read [authorship declaration](../afk/references/external-review.md#authorship-declaration)
 before choosing `--implementer`; design mode names the design author.
@@ -101,9 +104,18 @@ Disable with `GEMINI_REVIEW_GATE=off`.
 Config knobs:
 
 - `GEMINI_GATE_BIN` (default `agy`, resolved through `PATH`)
-- `GEMINI_REVIEW_MODEL` (default `gemini-4-argon-high`; the effort is part of
-  the ID — `-low`, `-medium`, `-high`. Only a versioned `gemini-*` ID is
-  accepted, because `agy` also serves Claude and GPT models.)
+- `GEMINI_REVIEW_MODEL` (default `gemini-4-neon`): a base ID such as
+  `gemini-4-carbon`, or a full ID that already ends in its effort
+  (`gemini-4-neon-xhigh`). The `neon`, `carbon` and `hydrogen` aliases are for
+  `--model` and role qualifiers only. Only a versioned `gemini-*` ID is
+  accepted: `agy` also serves Claude and GPT models, and an Orchestrator ID
+  does not name the model that answers.
+- `GEMINI_REVIEW_EFFORT` (default `high`; `low`, `medium`, `high`, `xhigh`,
+  `max`). `agy` runs the tier as part of the model ID, so the gate sends one
+  composed ID (`gemini-4-neon-high`) and the `init` event must echo it. Not
+  every model has every tier — a missing one is a model-unavailable `SKIPPED`.
+  A flag outranks the environment; a model ID and an effort from the same
+  source that disagree are an `ERROR`.
 - `GEMINI_REVIEW_MAX_CTX_BYTES` (default `400000`; a larger diff is an `ERROR`)
 - `GEMINI_REVIEW_TIMEOUT_MS` (default `900000`; shared fallback
   `AFK_REVIEW_TIMEOUT_MS`), passed to `agy` as `--print-timeout`

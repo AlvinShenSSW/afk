@@ -16,13 +16,13 @@ writeFileSync(join(cwd, '.git', 'info', 'exclude'), '.afk/\n');
 writeFileSync(join(cwd, '.afk', 'design.md'), '# Fixture design\nRequired behavior is explicit.\n');
 const gate = (family) => fileURLToPath(new URL(`../skills/afk-${family}-review/${family}-gate.mjs`, import.meta.url));
 const models = { claude: 'claude-opus-5-5', codex: 'gpt-6.1-sol', kimi: null,
-  glm: 'glm-5.3', deepseek: 'deepseek-flash', mimo: 'mimo-v2.5-pro', gemini: 'gemini-4-argon-high' };
+  glm: 'glm-5.3', deepseek: 'deepseek-flash', mimo: 'mimo-v2.5-pro', gemini: 'gemini-4-neon-high' };
 let sequence = 0;
 function attempt(family, overrides = {}) {
   const attemptId = `gate-${++sequence}`;
   const request = { version: 1, runId: 'receipt-run', issue: '97', attemptId, roleIndex: 0,
     profile: { source: 'flags', roles: [{ preferred: family, reviewer: family,
-      model: models[family], effort: ['claude', 'codex'].includes(family) ? 'high' : null }] }, ...overrides };
+      model: models[family], effort: ['claude', 'codex', 'gemini'].includes(family) ? 'high' : null }] }, ...overrides };
   const path = join(cwd, '.afk', `${attemptId}.json`);
   writeFileSync(path, JSON.stringify(request));
   const output = join(cwd, '.afk', 'runs', 'receipt-run', 'receipts', attemptId);
@@ -105,6 +105,7 @@ for (const family of ['claude', 'codex', 'kimi', 'gemini']) {
     assert.equal(terminal.outcome.verdict, family === 'codex' ? null : 'SOUND');
     assert.equal(terminal.model.verification, ['claude', 'gemini'].includes(family) ? 'verified' : 'unavailable');
     assert.equal(terminal.model.requested.model, models[family]);
+    if (family === 'gemini') assert.equal(terminal.model.requested.effort, 'high');
     assert.equal(terminal.execution.exitCode, 0);
   });
 
