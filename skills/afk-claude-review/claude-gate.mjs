@@ -303,7 +303,13 @@ if (backend === 'agy') {
 }
 
 // ── Dispatch: native Claude Code CLI (`claude`) backend ─────────────────────
-if (bin === null) emitSkip(withAlt('Claude CLI not found in an absolute PATH directory.'));
+const notInstalledClaude = backendResolution.unavailable
+  ? 'Claude CLI not installed (see https://claude.com/claude-code) and Antigravity CLI (agy) not found on PATH, or set CLAUDE_REVIEW_GATE=off to disable this gate.'
+  : withAlt('Claude CLI not installed (see https://claude.com/claude-code), or set CLAUDE_REVIEW_GATE=off to disable this gate.');
+
+if (bin === null) {
+  emitSkip(backendResolution.unavailable ? notInstalledClaude : withAlt('Claude CLI not found in an absolute PATH directory.'));
+}
 
 const workDir = gateWorkDir('claude-gate-');
 if (workDir.error) emitError(workDir.error, 1);
@@ -372,10 +378,6 @@ if (res.error && res.error.code === UNSAFE_SHELL_ARG) {
     1,
   );
 }
-
-const notInstalledClaude = backendResolution.unavailable
-  ? 'Claude CLI not installed (see https://claude.com/claude-code) and Antigravity CLI (agy) not found on PATH, or set CLAUDE_REVIEW_GATE=off to disable this gate.'
-  : withAlt('Claude CLI not installed (see https://claude.com/claude-code), or set CLAUDE_REVIEW_GATE=off to disable this gate.');
 
 if (res.error && res.error.code === 'ENOENT') emitSkip(notInstalledClaude);
 if (!out.trim() && /is not recognized as|command not found|no such file/i.test(errOut)) emitSkip(notInstalledClaude);

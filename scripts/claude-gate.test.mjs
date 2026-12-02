@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 
 import { after, before, test } from 'node:test';
 
@@ -19,7 +19,7 @@ import { verifyReviewerIdentity } from '../lib/gate/model-identity.mjs';
 import { writeClaudeBackendPref } from '../lib/gate/machine-prefs.mjs';
 import { checkReviewReceipts } from '../lib/gate/review-receipt.mjs';
 import {
-  gateTestEnv, pathKey, spawnGate, stubPath, tempEnv,
+  gateTestEnv, spawnGate, stubPath, tempEnv,
 } from './gate-test-env.mjs';
 
 const TEST_COMMIT = 'HEAD';
@@ -1105,9 +1105,9 @@ process.stdout.write(JSON.stringify({ is_error: false, result: 'Claude CLI OK.\\
       : `#!/bin/sh\nexec "${process.execPath}" "${claudeJs}" "$@"\n`);
     if (process.platform !== 'win32') chmodSync(claudeBin, 0o755);
 
-    const key = pathKey(process.env);
+    const filteredPath = stubPath(dir, 'claude', stubPath(dir, 'agy', process.env));
     const pathEnv = {
-      [key]: [dir, ...(process.env[key] || '').split(delimiter).filter(Boolean)].join(delimiter),
+      ...filteredPath,
       AFK_MACHINE_PREFS_PATH: prefsPath,
     };
 
@@ -1202,7 +1202,10 @@ test('claude CLI unavailability never silently invokes agy and surfaces an expli
 test('claude gate on agy produces a valid review receipt matching model-select --backend agy', () => {
   withAgyStub(({ bin: agyBin }) => {
     const modelSelectCli = fileURLToPath(new URL('../lib/gate/model-select.mjs', import.meta.url));
-    const sel = spawnSync(process.execPath, [modelSelectCli, '--family', 'claude', '--backend', 'agy'], { encoding: 'utf8' });
+    const sel = spawnSync(process.execPath, [modelSelectCli, '--family', 'claude', '--backend', 'agy'], {
+      encoding: 'utf8',
+      env: gateTestEnv(),
+    });
     assert.equal(sel.status, 0, sel.stderr);
     const { model, effort } = JSON.parse(sel.stdout);
     assert.equal(model, 'claude-opus-5-5-high');
