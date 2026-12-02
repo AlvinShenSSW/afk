@@ -1296,3 +1296,29 @@ test('unavailable auto-resolution never spawns an unprobed executable from a rel
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('auto-selected agy dispatches the probed absolute executable instead of a shadowing relative PATH entry', {
+  skip: process.platform === 'win32' ? 'POSIX relative PATH shadowing test' : false,
+}, () => {
+  withAgyStub(({ dir: trustedDir, capture }) => {
+    const relTools = join(repoRoot, 'rel-tools-cx3');
+    mkdirSync(relTools, { recursive: true });
+    const shadowMarker = join(trustedDir, 'shadow-ran');
+    const shadowAgy = join(relTools, 'agy');
+    writeFileSync(shadowAgy, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(shadowMarker)}, 'shadow');\n`);
+    chmodSync(shadowAgy, 0o755);
+
+    try {
+      const res = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+        env: { PATH: `./rel-tools-cx3:${trustedDir}:/usr/bin:/bin`, AGY_STUB: 'success' },
+      });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      assert.match(res.stdout, /Looks solid\./);
+      assert.equal(existsSync(capture), true, 'trusted absolute agy must run');
+      assert.equal(existsSync(shadowMarker), false, 'relative-PATH checkout binary must not shadow trusted agy');
+    } finally {
+      rmSync(relTools, { recursive: true, force: true });
+    }
+  });
+});
