@@ -68,14 +68,58 @@ unset, so the gate would run. Close it with `--implementer claude` or an
 
 ## Read-only
 
-The reviewer session loads `Read`, `Grep` and `Glob` and nothing else — no Bash,
-no Write, no Edit. It is read-only by construction rather than by an allowlist,
-so there is no command list to maintain and none to get wrong.
+- **Native Claude Code CLI (`claude`, default when installed):** loads `Read`,
+  `Grep` and `Glob` and nothing else — no Bash, no Write, no Edit. It is
+  read-only by construction rather than by an allowlist, so there is no command
+  list to maintain and none to get wrong.
+- **Antigravity CLI (`agy`) backend:** uses `--mode plan --sandbox` and a prompt
+  prohibiting file writes, plans/artifacts, subagents, and swarms (the same
+  shared runner as `afk-gemini-review`). Read-only is **not enforced by
+  construction** on `agy`, and `agy` may keep conversation/plan state under
+  `~/.gemini/antigravity-cli/`. Prefer the native `claude` CLI where both
+  qualify unless the operator selects `agy`.
 
 Because the reviewer has no shell, the gate pre-injects the diff and its stat
 into the prompt; the reviewer uses its read tools for anything the diff does not
 answer. This is the gate's advantage over `afk-glm-review`, whose reviewer is
 limited to the snapshot it was sent.
+
+## Backends and machine-level default preference
+
+`claude-gate.mjs` supports two transports for the single `claude` model family:
+the native Claude Code CLI (`claude`) and the Antigravity CLI (`agy`). Both
+back the same `claude` role — neither can review Claude-authored code, and they
+never occupy two separate roles in one run.
+
+Resolution order (pure local presence; never reads credential files):
+
+1. Per-run `--backend <claude|agy>` (does not mutate machine preferences).
+2. Environment variable `CLAUDE_REVIEW_BACKEND=claude|agy` (does not mutate
+   machine preferences).
+3. Explicit single-backend binary override (`CLAUDE_GATE_BIN` or
+   `CLAUDE_AGY_BIN`, trimmed non-empty).
+4. Persisted machine-level preference (`~/.config/afk/preferences.json`, or
+   `XDG_CONFIG_HOME` / Windows `APPDATA`, overrideable via
+   `AFK_MACHINE_PREFS_PATH` — always outside the plugin root and repository).
+5. Local executable presence on `PATH`: only `claude` -> `claude`; only `agy` ->
+   `agy`; **both present with no saved default** -> exits non-zero (`ERROR`)
+   requiring an explicit choice. Ask the operator once which backend should be
+   this machine's default and persist it with:
+
+   ```text
+   node "<plugin-root>/lib/gate/machine-prefs.mjs" --set claude-backend <claude|agy>
+   ```
+
+   Subsequent runs on this machine follow that saved choice automatically unless
+   overridden for a single run with `--backend <claude|agy>`.
+
+**No silent cross-backend fallback:** if the active backend skips due to rate
+limits, quota, missing sign-in, or model unavailability, the gate emits
+`SKIPPED` without invoking the other backend and notes when the alternative CLI
+is installed. In interactive sessions, ask the operator whether to pass
+`--backend <other>` for this run, update the machine default, or fall back to
+the next family in `priority`. In unattended AFK runs, never silently switch
+billing channels.
 
 ## Metering
 
@@ -153,16 +197,28 @@ authority to merge.
 
 ## Setup
 
-Optional and self-skipping. Needs the Claude Code CLI installed and logged in,
-plus Node and `git` on PATH. Uses the operator's existing Claude subscription —
-no API key. Disable with `CLAUDE_REVIEW_GATE=off`.
+Optional and self-skipping. Supports either:
+
+- **Claude Code CLI (`claude`):** install and log in with your Claude
+  subscription (no API key).
+- **Antigravity CLI (`agy`):** install and sign in once by running `agy` (uses
+  the Claude models offered to your Antigravity account; run `agy models` to
+  check). On `agy`, effort is composed into the wire model ID (default
+  `claude-opus-5-5-high`), only pinned `claude-*` IDs are accepted, `init.model`
+  must match, and delegation steps are rejected.
+
+Needs Node 20+ and `git` on PATH. Disable with `CLAUDE_REVIEW_GATE=off`.
 
 Config knobs:
 
-- `CLAUDE_REVIEW_MODEL` (default `claude-opus-5-5`)
+- `CLAUDE_REVIEW_BACKEND` (`claude` | `agy`) — override the backend for the
+  current shell/run without mutating machine preferences
+- `CLAUDE_REVIEW_MODEL` (default `claude-opus-5-5`; composed with effort on `agy`, e.g. `claude-opus-5-5-high`)
 - `CLAUDE_REVIEW_EFFORT` (default `high`)
 - `CLAUDE_REVIEW_MAX_CTX_BYTES` (default `400000`)
 - `CLAUDE_GATE_BIN` — override the resolved `claude` binary
+- `CLAUDE_AGY_BIN` — override the resolved `agy` binary for the Claude gate
+- `AFK_MACHINE_PREFS_PATH` — override the machine-level preference file path
 
 No fallback model is passed: a quiet downgrade to a weaker reviewer is a quality
 regression with no visible symptom, so an unavailable model surfaces as a skip.

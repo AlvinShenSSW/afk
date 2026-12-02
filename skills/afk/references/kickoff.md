@@ -42,7 +42,11 @@ writing its ledger; retain the scope collision checks.
 7. **Restate the scope and the effective gate profile with its source**
    (`flags` / `config` / `legacy` / `built-in`), and the resolved forge with
    its source (`config` / `remote` / `default`), in one or two lines, then
-   start. The restatement is what makes a misread flag or a template-written
+   start. When `claude` is in the active role sequence, probe
+   `node "<plugin-root>/lib/gate/claude-backend.mjs"` (read-only) and include
+   the resolved backend (`claude` CLI or `agy`) and its source — or ask the
+   operator once if both CLIs are installed with no saved machine default. The
+   restatement is what makes a misread flag, billing channel, or template-written
    profile visible before any paid work. The forge decides which tracker an
    issue id is read from, and the CLI of another one can answer for that id
    and succeed.
