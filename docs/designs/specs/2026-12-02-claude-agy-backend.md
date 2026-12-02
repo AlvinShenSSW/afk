@@ -245,6 +245,11 @@ and explicit no-silent-fallback behavior on unavailability.
   `claude-opus-5-5-low`, `claude-opus-5-5-medium`, `claude-opus-5-5-high`,
   `claude-sonnet-5-5-low`, `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`.
 - Effort tier is composed into the model ID identically to Gemini models.
+- Live headless run (`agy --model claude-opus-5-5-high --mode plan --sandbox`,
+  2026-12-02) confirmed `init.model` echoes `"claude-opus-5-5-high"` verbatim,
+  `read_file` succeeds, and calling `run_command` is auto-denied under
+  `denied_actions: [{"action":"command"}]` and aborts the turn with an empty
+  response — motivating the explicit prohibition in `AGY_TOOLS_CLAUSE`.
 
 ## Assumptions (unverified until live smoke)
 
