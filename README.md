@@ -184,7 +184,7 @@ agent, but its read-only behaviour is likewise not enforced by construction.
 | Role | Default model | Runs via | Credential | Timeout |
 |------|---------------|----------|------------|---------|
 | `codex` | `gpt-6.1-sol` | Codex CLI | the CLI's own auth | 15 min |
-| `claude` | `claude-opus-5-5` | Claude Code CLI (`Read,Grep,Glob` only) | the CLI's own auth | 15 min |
+| `claude` | `claude-opus-5-5` (or `claude-opus-5-5-high` via `agy`) | Claude Code CLI (`Read,Grep,Glob` only) or Antigravity CLI (`agy`, plan mode + sandbox) | the CLI's own auth | 15 min |
 | `kimi` | CLI-selected | Kimi Code CLI or Kimi CLI | the CLI's own auth | 45 min |
 | `glm` | `glm-5.3` | Z.ai REST API (OpenAI protocol by default) | `ZAI_API_KEY` or `GLM_API_KEY` | 15 min |
 | `deepseek` | `deepseek-flash` (or `deepseek-v4-pro`) | DeepSeek REST API | `DEEPSEEK_REVIEW_API_KEY`, else `DEV_DEEPSEEK_API_KEY` | 15 min |
@@ -208,7 +208,14 @@ the current npm and Python CLI families.
 
 The Codex reviewer defaults to `gpt-6.1-sol` at `high` effort independently of
 the interactive session model. The Claude reviewer defaults to `claude-opus-5-5`
-at `high` effort. The `sol` and `opus` aliases select these respective model IDs.
+at `high` effort (composed as `claude-opus-5-5-high` when running through the
+Antigravity CLI `agy`). When only `claude` is installed, `afk-claude-review`
+uses the native Claude Code CLI; when only `agy` is installed, it uses `agy`;
+when both are installed on a machine with no saved default, it stops and asks
+the operator once before persisting the choice outside the plugin and repository
+(`~/.config/afk/preferences.json`), while allowing `--backend claude|agy` for
+single-run overrides without silent cross-backend switching on rate limits. The
+`sol` and `opus` aliases select these respective model IDs.
 `CODEX_REVIEW_MODEL=gpt-6-astra` selects Astra for an explicitly assigned review; `--print-args` shows the resolved choice before a paid call.
 
 The Gemini reviewer defaults to Gemini 4 Neon at `high` effort. The `neon`,

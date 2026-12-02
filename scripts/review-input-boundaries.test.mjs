@@ -32,7 +32,7 @@ function fixture(t) {
 }
 function preview(cwd, flag) {
   return spawnSync(process.execPath, [gate, '--implementer', 'codex', '--uncommitted', flag], {
-    cwd, encoding: 'utf8', timeout: 10000, env: gateTestEnv(),
+    cwd, encoding: 'utf8', timeout: 10000, env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }),
   });
 }
 

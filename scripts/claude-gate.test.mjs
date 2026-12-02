@@ -8,16 +8,18 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { after, before, test } from 'node:test';
 
 import { verifyReviewerIdentity } from '../lib/gate/model-identity.mjs';
+import { writeClaudeBackendPref } from '../lib/gate/machine-prefs.mjs';
+import { checkReviewReceipts } from '../lib/gate/review-receipt.mjs';
 import {
-  gateTestEnv, spawnGate, stubPath, tempEnv,
+  gateTestEnv, pathKey, spawnGate, stubPath, tempEnv,
 } from './gate-test-env.mjs';
 
 const TEST_COMMIT = 'HEAD';
@@ -57,7 +59,17 @@ const gatePath = () => fileURLToPath(new URL(`../${GATE}`, import.meta.url));
 
 // The gate must never be blocked by THIS repo's own driver when a test means to
 // exercise a downstream path, so tests declare an implementer explicitly.
+// Pin CLAUDE_REVIEW_BACKEND='claude' for the native Claude CLI test matrix so
+// existing tests stay hermetic on hosts where `agy` is installed.
 function runGate({ args = [], env = {} } = {}) {
+  return spawnGate([gatePath(), ...args], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude', ...env }),
+  });
+}
+
+function runRawGate({ args = [], env = {} } = {}) {
   return spawnGate([gatePath(), ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
@@ -225,7 +237,7 @@ test('the prompt names untracked files, which no diff can show', () => {
     writeFileSync(join(dir, 'brand-new.mjs'), 'export const danger = 1;\n');
 
     const result = spawnSync(process.execPath, [gatePath(), '--implementer', 'codex', '--uncommitted', '--print-prompt'], {
-      cwd: dir, encoding: 'utf8', env: { ...process.env },
+      cwd: dir, encoding: 'utf8', env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }),
     });
 
     assert.equal(result.status, 0, result.stderr);
@@ -257,7 +269,7 @@ test('a diff-only change adds no untracked preamble', () => {
     g('commit', '-qm', 'edit an existing file only');
 
     const result = spawnSync(process.execPath, [gatePath(), '--implementer', 'codex', '--commit', 'HEAD', '--print-prompt'], {
-      cwd: dir, encoding: 'utf8', env: { ...process.env },
+      cwd: dir, encoding: 'utf8', env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }),
     });
 
     assert.equal(result.status, 0, result.stderr);
@@ -516,7 +528,7 @@ for (const outcome of [
       try {
         // A regular file preserves large print-only output across process.exit.
         const printed = spawnGate([gatePath(), ...args, '--print-prompt'], {
-          cwd: repoRoot, encoding: 'utf8', env: gateTestEnv(), stdio: ['ignore', fd, 'pipe'],
+          cwd: repoRoot, encoding: 'utf8', env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }), stdio: ['ignore', fd, 'pipe'],
         });
         assert.equal(printed.status, 0, printed.stderr);
       } finally {
@@ -891,14 +903,14 @@ test('the prompt warns when read context is a different revision than the diff',
     g('commit', '-qm', 'two');
 
     const drifted = spawnSync(process.execPath, [gatePath(), '--implementer', 'codex', '--commit', old, '--print-prompt'], {
-      cwd: dir, encoding: 'utf8', env: { ...process.env },
+      cwd: dir, encoding: 'utf8', env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }),
     });
     assert.equal(drifted.status, 0, drifted.stderr);
     assert.match(drifted.stdout, /CAUTION: the files you can Read are the CURRENT working tree/);
 
     // Reviewing HEAD of a clean tree: context does match, so no caution.
     const atHead = spawnSync(process.execPath, [gatePath(), '--implementer', 'codex', '--commit', 'HEAD', '--print-prompt'], {
-      cwd: dir, encoding: 'utf8', env: { ...process.env },
+      cwd: dir, encoding: 'utf8', env: gateTestEnv({ CLAUDE_REVIEW_BACKEND: 'claude' }),
     });
     assert.equal(atHead.status, 0, atHead.stderr);
     assert.doesNotMatch(atHead.stdout, /CAUTION: the files you can Read/);
@@ -971,5 +983,285 @@ test('a claude review without the mandated verdict line is discarded as an error
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stdout, /ERROR: Claude answered without the mandated verdict line/);
+  });
+});
+
+// ── Antigravity CLI (`agy`) backend & machine-level default preference ──────
+
+function withAgyStub(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-agy-stub-'));
+  try {
+    const capture = join(dir, 'capture.json');
+    const js = join(dir, 'agy-stub.cjs');
+    const sh = join(dir, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+    writeFileSync(js, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+const scenario = process.env.AGY_STUB || 'success';
+const model = args[args.indexOf('--model') + 1];
+const emit = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+const step = (step_type, extra = {}) => emit({ event: 'step_update', step_update: { conversation_id: 'c1', state: 'DONE', step_type, ...extra } });
+const result = (fields) => emit({ event: 'result', result: { conversation_id: 'c1', usage: {}, ...fields } });
+const finish = (code = 0) => process.stdout.write('', () => process.exit(code));
+const stdin = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args, stdin }));
+if (scenario === 'auth') { result({ status: 'ERROR', response: '', error: 'authentication failed or timed out', finished_reason: 'error' }); finish(1); }
+else if (scenario === 'unknown-model') { result({ status: 'ERROR', response: '', error: 'invalid model selection: model ' + model + ' is not recognized as a known model', finished_reason: 'error' }); finish(1); }
+else if (scenario === 'rate-limit') { result({ status: 'ERROR', response: '', error: 'RESOURCE_EXHAUSTED: quota exceeded (429)', finished_reason: 'error' }); finish(1); }
+else {
+  if (scenario !== 'no-init') emit({ event: 'init', init: { model: scenario === 'mismatch' ? 'gemini-4-neon-high' : model, permission_mode: 'request-review', tools: ['read_file'] } });
+  step('user_input');
+  step('tool', { tool_name: 'read_file' });
+  if (scenario === 'subagent') step('subagent', { tool_name: 'invoke_subagent' });
+  if (scenario === 'agent-tool') step('tool', { tool_name: 'browser_subagent' });
+  step('agent_response', { text_delta: 'Looks solid.' });
+  if (scenario === 'timeout') { result({ status: 'SUCCESS', response: 'partial', finished_reason: 'print_timeout' }); finish(3); }
+  else if (scenario === 'design') { result({ status: 'SUCCESS', response: 'Design holds.\\n\\nVerdict: SOUND' }); finish(0); }
+  else { result({ status: 'SUCCESS', response: 'Looks solid.\\n\\nVerdict: APPROVE' }); finish(0); }
+}
+`);
+    writeFileSync(sh, process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
+    if (process.platform !== 'win32') chmodSync(sh, 0o755);
+    return fn({ dir, bin: sh, capture });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('claude gate runs via agy backend with composed wire model, NDJSON stdin, and agy read-only boundary', () => {
+  withAgyStub(({ bin, capture }) => {
+    const result = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--backend', 'agy'],
+      env: { CLAUDE_AGY_BIN: bin, AGY_STUB: 'success' },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /^===== CLAUDE REVIEW \(final message\) =====\nLooks solid\.\n\nVerdict: APPROVE\n===== END CLAUDE REVIEW =====\n$/);
+    const sent = JSON.parse(readFileSync(capture, 'utf8'));
+    assert.deepEqual(sent.args, [
+      '--input-format', 'stream-json', '--output-format', 'stream-json',
+      '--model', 'claude-opus-5-5-high', '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
+    ]);
+    const payload = JSON.parse(sent.stdin.trim());
+    assert.equal(payload.event, 'user');
+    assert.match(payload.message.content, /do not start subagents or swarms, and do not create plans or artifacts/);
+    assert.doesNotMatch(payload.message.content, /You have Read, Grep and Glob over the working tree and no other tools/);
+  });
+});
+
+test('claude gate on agy supports design mode, refuses non-Claude models, and rejects mismatch/delegation/timeout', () => {
+  withAgyStub(({ bin, capture }) => {
+    withDesignDoc('# Design\n\nVerify agy design review.\n', (docPath) => {
+      const ok = runRawGate({
+        args: ['--implementer', 'gemini', '--design', docPath, '--backend', 'agy'],
+        env: { CLAUDE_AGY_BIN: bin, AGY_STUB: 'design' },
+      });
+      assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+      assert.match(ok.stdout, /Verdict: SOUND/);
+    });
+
+    for (const badModel of ['gemini-4-neon-high', 'gpt-6.1-sol', 'gemini-pro-orchestrator']) {
+      rmSync(capture, { force: true });
+      const bad = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--backend', 'agy'],
+        env: { CLAUDE_AGY_BIN: bin, CLAUDE_REVIEW_MODEL: badModel },
+      });
+      assert.notEqual(bad.status, 0);
+      assert.match(bad.stdout, /ERROR:.*claude-\*/);
+      assert.equal(existsSync(capture), false, `${badModel} must not spawn agy`);
+    }
+
+    for (const [scenario, pattern] of [
+      ['mismatch', /reviewer identity unverified/],
+      ['no-init', /no init event/],
+      ['subagent', /delegated work/],
+      ['agent-tool', /delegated work/],
+      ['timeout', /Claude review timed out/],
+    ]) {
+      const res = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--backend', 'agy'],
+        env: { CLAUDE_AGY_BIN: bin, AGY_STUB: scenario },
+      });
+      assert.notEqual(res.status, 0, scenario);
+      assert.match(res.stdout, pattern, scenario);
+      assert.doesNotMatch(res.stdout, /Verdict: APPROVE/, scenario);
+    }
+  });
+});
+
+test('both claude and agy installed with no preference fails closed as choice_required; saving preference resolves it and single-run overrides do not mutate it', () => {
+  withAgyStub(({ dir, bin: agyBin }) => {
+    const prefsPath = join(dir, 'machine-prefs.json');
+    const claudeMarker = join(dir, 'claude-called');
+    const claudeJs = join(dir, 'claude-stub.cjs');
+    const claudeBin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+    writeFileSync(claudeJs, `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(claudeMarker)}, 'called');
+fs.readFileSync(0);
+process.stdout.write(JSON.stringify({ is_error: false, result: 'Claude CLI OK.\\n\\nVerdict: APPROVE', modelUsage: { 'claude-opus-5-5': { outputTokens: 1 } } }));
+`);
+    writeFileSync(claudeBin, process.platform === 'win32'
+      ? `@echo off\r\n"${process.execPath}" "${claudeJs}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${claudeJs}" "$@"\n`);
+    if (process.platform !== 'win32') chmodSync(claudeBin, 0o755);
+
+    const key = pathKey(process.env);
+    const pathEnv = {
+      [key]: [dir, ...(process.env[key] || '').split(delimiter).filter(Boolean)].join(delimiter),
+      AFK_MACHINE_PREFS_PATH: prefsPath,
+    };
+
+    // 1. Both present, no pref -> choice_required ERROR.
+    const ambiguous = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+      env: pathEnv,
+    });
+    assert.notEqual(ambiguous.status, 0);
+    assert.match(ambiguous.stdout, /ERROR:.*multiple Claude review backends/);
+    assert.equal(existsSync(claudeMarker), false);
+
+    // 2. Disabled and independence-skip still skip cleanly even when both are installed.
+    const disabled = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+      env: { ...pathEnv, CLAUDE_REVIEW_GATE: 'off' },
+    });
+    assert.equal(disabled.status, 0);
+    assert.match(disabled.stdout, /SKIPPED: Claude gate disabled/);
+
+    const selfSkip = runRawGate({
+      args: ['--implementer', 'claude', '--commit', TEST_COMMIT],
+      env: pathEnv,
+    });
+    assert.equal(selfSkip.status, 0);
+    assert.match(selfSkip.stdout, /SKIPPED: independence check/);
+
+    // 3. Persist machine preference = agy -> auto-runs agy without asking again.
+    writeClaudeBackendPref('agy', { env: pathEnv });
+    const viaPref = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+      env: { ...pathEnv, AGY_STUB: 'success' },
+    });
+    assert.equal(viaPref.status, 0, viaPref.stdout + viaPref.stderr);
+    assert.match(viaPref.stdout, /Looks solid\./);
+    assert.equal(existsSync(claudeMarker), false);
+
+    // 4. Rate-limit on agy emits SKIPPED with alternative note and NEVER silently invokes claude CLI.
+    const limited = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+      env: { ...pathEnv, AGY_STUB: 'rate-limit' },
+    });
+    assert.equal(limited.status, 0, limited.stdout + limited.stderr);
+    assert.match(limited.stdout, /SKIPPED: Claude is rate-limited/);
+    assert.match(limited.stdout, /does not switch billing channels automatically/);
+    assert.match(limited.stdout, /--backend claude/);
+    assert.equal(existsSync(claudeMarker), false, 'must never silently invoke claude CLI');
+
+    // 5. Explicit --backend claude overrides for one run without mutating machine preference.
+    const override = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--backend', 'claude'],
+      env: pathEnv,
+    });
+    assert.equal(override.status, 0, override.stdout + override.stderr);
+    assert.match(override.stdout, /Claude CLI OK\./);
+    assert.equal(existsSync(claudeMarker), true);
+
+    const stillAgy = runRawGate({
+      args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--print-args'],
+      env: pathEnv,
+    });
+    assert.equal(stillAgy.status, 0, stillAgy.stderr);
+    const preview = JSON.parse(stillAgy.stdout);
+    assert.equal(preview.backend, 'agy');
+    assert.equal(preview.backendSource, 'machine-pref');
+    assert.equal(preview.model, 'claude-opus-5-5-high');
+    assert.equal(Boolean(agyBin), true);
+  });
+});
+
+test('claude CLI unavailability never silently invokes agy and surfaces an explicit override hint', () => {
+  withAgyStub(({ dir, bin: agyBin, capture }) => {
+    withStub({ is_error: true, api_error_status: 429, result: 'rate limit exceeded' }, (claudeBin) => {
+      const prefsPath = join(dir, 'prefs.json');
+      writeClaudeBackendPref('claude', { env: { AFK_MACHINE_PREFS_PATH: prefsPath } });
+      const res = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+        env: {
+          CLAUDE_GATE_BIN: claudeBin,
+          CLAUDE_AGY_BIN: agyBin,
+          AFK_MACHINE_PREFS_PATH: prefsPath,
+        },
+      });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      assert.match(res.stdout, /SKIPPED: Claude is rate-limited/);
+      assert.match(res.stdout, /--backend agy/);
+      assert.equal(existsSync(capture), false, 'must never silently invoke agy');
+    });
+  });
+});
+
+test('claude gate on agy produces a valid review receipt matching model-select --backend agy', () => {
+  withAgyStub(({ bin: agyBin }) => {
+    const modelSelectCli = fileURLToPath(new URL('../lib/gate/model-select.mjs', import.meta.url));
+    const sel = spawnSync(process.execPath, [modelSelectCli, '--family', 'claude', '--backend', 'agy'], { encoding: 'utf8' });
+    assert.equal(sel.status, 0, sel.stderr);
+    const { model, effort } = JSON.parse(sel.stdout);
+    assert.equal(model, 'claude-opus-5-5-high');
+
+    const realRepo = realpathSync(repoRoot);
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: realRepo, encoding: 'utf8' }).stdout.trim();
+    const runDir = join(realRepo, '.afk', 'runs', 'agy-receipt-run');
+    mkdirSync(runDir, { recursive: true });
+    mkdirSync(join(realRepo, '.git', 'info'), { recursive: true });
+    writeFileSync(join(realRepo, '.git', 'info', 'exclude'), '.afk/\n');
+    const requestPath = join(realRepo, '.afk', 'agy-attempt-1.json');
+    const receiptDir = join(runDir, 'receipts', 'agy-attempt-1');
+    writeFileSync(requestPath, JSON.stringify({
+      version: 1,
+      runId: 'agy-receipt-run',
+      issue: '148',
+      attemptId: 'agy-attempt-1',
+      roleIndex: 0,
+      profile: {
+        source: 'flags',
+        roles: [{ preferred: 'claude', reviewer: 'claude', model, effort }],
+      },
+    }));
+
+    try {
+      const res = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', head, '--backend', 'agy', '--review-receipt', requestPath],
+        env: { CLAUDE_AGY_BIN: agyBin, AGY_STUB: 'success' },
+      });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+
+      const terminal = JSON.parse(readFileSync(join(receiptDir, 'terminal.json'), 'utf8'));
+      assert.equal(terminal.outcome.kind, 'review');
+      assert.equal(terminal.outcome.verdict, 'APPROVE');
+      assert.equal(terminal.model.requested.model, 'claude-opus-5-5-high');
+      assert.equal(terminal.model.requested.effort, 'high');
+      assert.deepEqual(terminal.model.observed, ['claude-opus-5-5-high']);
+      assert.equal(terminal.model.verification, 'verified');
+      assert.equal(terminal.execution.exitCode, 0);
+
+      const check = checkReviewReceipts({
+        candidate: {
+          version: 1,
+          runId: 'agy-receipt-run',
+          issue: '148',
+          profile: {
+            source: 'flags',
+            roles: [{ preferred: 'claude', reviewer: 'claude', model, effort }],
+          },
+          target: { kind: 'commit', commit: head },
+          contexts: [{ phase: 'initial', path: null }],
+        },
+        receiptPaths: [receiptDir],
+        cwd: realRepo,
+      });
+      assert.equal(check.consistent, true, JSON.stringify(check, null, 2));
+      assert.equal(check.allRequiredApproved, true);
+    } finally {
+      rmSync(join(realRepo, '.afk'), { recursive: true, force: true });
+    }
   });
 });

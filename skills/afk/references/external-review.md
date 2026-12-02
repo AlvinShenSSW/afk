@@ -71,8 +71,9 @@ kickoff is conversation, never a silent re-resolve.
 
 **Per-run qualifiers.** Codex, Claude and Gemini role flags may carry adjacent
 model and effort tokens in either order (`-gemini carbon high`). Resolve them with
-`node "<plugin-root>/lib/gate/model-select.mjs" --family <family> --qualifiers
-<tokens...>`; resolve the plugin root using the canonical
+`node "<plugin-root>/lib/gate/model-select.mjs" --family <family> [--backend <claude|agy>] --qualifiers
+<tokens...>` (passing `--backend agy` when `claude` runs over `agy` so receipts
+and candidates match the composed wire model ID); resolve the plugin root using the canonical
 [environment procedure](environment.md#bundled-helper-location), including upgrade
 reconciliation. The helper's `remaining`
 tokens are prose, never silently interpreted as qualifiers. Forward the returned
@@ -108,13 +109,30 @@ recorded at kickoff but blocks **ready**, not safe implementation work. Recheck
 unstamped roles immediately before review.
 
 Local presence is deliberately narrow: Codex requires its binary plus `codex
-login status`; Claude/Kimi/Gemini require their binaries (Gemini's `agy`
-through `PATH` or `GEMINI_GATE_BIN`; Claude rejects an alias in
-`CLAUDE_REVIEW_MODEL`); GLM requires `ZAI_API_KEY`/`GLM_API_KEY`, DeepSeek
-requires `DEEPSEEK_REVIEW_API_KEY`/`DEV_DEEPSEEK_API_KEY`, and MiMo requires
-`MIMO_REVIEW_API_KEY`/`DEV_MIMO_API_KEY`, from the environment or ignored
-`.env` locations. Remote auth, credit, network, and model identity may still
-fail on first invocation.
+login status`; Claude requires either its `claude` binary or `agy` (resolved via
+`lib/gate/claude-backend.mjs`: native `claude` when only `claude` is installed,
+`agy` when only `agy` is installed, or the persisted machine default when both
+are installed — never reading credential files); Kimi/Gemini require their
+binaries (Gemini's `agy` through `PATH` or `GEMINI_GATE_BIN`; Claude rejects an
+alias in `CLAUDE_REVIEW_MODEL`); GLM requires `ZAI_API_KEY`/`GLM_API_KEY`,
+DeepSeek requires `DEEPSEEK_REVIEW_API_KEY`/`DEV_DEEPSEEK_API_KEY`, and MiMo
+requires `MIMO_REVIEW_API_KEY`/`DEV_MIMO_API_KEY`, from the environment or
+ignored `.env` locations. Remote auth, credit, network, and model identity may
+still fail on first invocation.
+
+- **Claude dual-backend choice and no-silent-switch rule.** When both `claude`
+  and `agy` are installed and no machine default is saved (`choice_required`),
+  treat it as a non-transient configuration error (never retry): in interactive
+  sessions, ask the operator once which backend should be the machine default
+  and save it with `node "<plugin-root>/lib/gate/machine-prefs.mjs" --set
+  claude-backend <claude|agy>`; in unattended AFK runs, stop that role as
+  `OUTSTANDING` rather than guessing a billing channel. Once a backend is
+  selected, unavailability (`SKIPPED` for rate limit, auth, or unknown model)
+  never silently switches to the other Claude backend: interactive sessions may
+  ask the operator whether to pass `--backend <other>` for this run, update the
+  machine default, or fall back to the next family in `priority`; unattended AFK
+  runs fall back only to another independent family in `priority`. Both backends
+  remain the single `claude` family for independence and deduplication.
 
 - **Record every content author.** The revision's ledger holds the families
   that authored content still present in the diff. A driver-authored fix adds

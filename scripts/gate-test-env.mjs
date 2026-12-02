@@ -44,6 +44,7 @@ export const GATE_SPAWN_TIMEOUT_MS = 120000;
 
 const GATE_PREFIXES = [
   'AFK_REVIEW_',
+  'CLAUDE_AGY_',
   'CLAUDE_GATE_',
   'CLAUDE_REVIEW_',
   'CODEX_GATE_',
@@ -57,6 +58,8 @@ const GATE_PREFIXES = [
   'MIMO_REVIEW_',
 ];
 const GATE_EXACT_KEYS = new Set([
+  'AFK_GATE_NO_MACHINE_PREFS',
+  'AFK_MACHINE_PREFS_PATH',
   'CLAUDECODE',
   'DEEPSEEK_REVIEW_API_KEY',
   'DEV_DEEPSEEK_API_KEY',
@@ -74,7 +77,7 @@ export function gateTestEnv(overrides = {}, base = process.env) {
       delete clean[key];
     }
   }
-  return { ...clean, AFK_GATE_NO_DOTENV: '1', ...overrides };
+  return { ...clean, AFK_GATE_NO_DOTENV: '1', AFK_GATE_NO_MACHINE_PREFS: '1', ...overrides };
 }
 
 /**
