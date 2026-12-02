@@ -2,8 +2,9 @@
 //
 // Every case runs against a stub `agy` selected through GEMINI_GATE_BIN: a
 // review is a metered call. The stub records its argv and stdin, then prints a
-// scripted stream-json transcript shaped like the ones agy 1.5.5 produced in
-// the probes recorded in docs/designs/specs/2026-11-11-gemini-agy-gate.md.
+// scripted stream-json transcript shaped like the ones agy produced in the
+// probes recorded in docs/designs/specs/2026-11-11-gemini-agy-gate.md and
+// docs/designs/specs/2026-12-02-gemini-model-selection.md.
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -110,9 +111,10 @@ test('argv is exactly the stream-json, plan-mode, sandboxed invocation with no p
   const { args, stdin } = sent();
   assert.deepEqual(args, [
     '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--model', 'gemini-4-argon-high', '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
+    '--model', 'gemini-4-neon-high', '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
   ]);
   assert.ok(!args.includes('--disable-slash-commands'), 'that flag switches plan mode off');
+  assert.ok(!args.includes('--effort'), 'a separate effort is absent from the init event');
   assert.ok(args.every((arg) => arg !== ''), 'no empty-valued argument');
   const lines = stdin.split('\n').filter(Boolean);
   assert.equal(lines.length, 1, 'one user turn');
@@ -128,7 +130,9 @@ test('--print-args reports the resolved invocation without spawning agy', () => 
   const result = run({ args: ['--commit', small, '--print-args'] });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.model, 'gemini-4-argon-high');
+  assert.equal(parsed.model, 'gemini-4-neon-high');
+  assert.equal(parsed.effort, 'high');
+  assert.deepEqual(parsed.selectionSources, { model: 'default', effort: 'default' });
   assert.equal(parsed.promptOnStdin, true);
   assert.deepEqual(parsed.args.slice(-5), ['--mode', 'plan', '--sandbox', '--print-timeout', '900s']);
   assert.equal(existsSync(capture), false);
@@ -142,18 +146,42 @@ test('the print timeout rounds up with a one-second floor', () => {
 });
 
 test('only a versioned gemini-* model is accepted, before any spawn', () => {
-  for (const bad of ['claude-opus-5-5-high', 'gpt-oss-120b-medium', 'gemini-argon', 'gemini-4 argon', 'models/gemini-4-argon-high']) {
+  for (const bad of ['claude-opus-5-5-high', 'gpt-oss-120b-medium', 'gemini-neon', 'gemini-4 neon',
+    'models/gemini-4-neon-high', 'gemini-pro-orchestrator-neon']) {
     const result = run({ env: { GEMINI_REVIEW_MODEL: bad } });
-    assertError(result, /not a versioned Gemini model ID/);
+    assertError(result, /GEMINI_REVIEW_MODEL: model must be a pinned model ID .*only a versioned gemini-\* ID keeps this role independent/);
     assert.equal(existsSync(capture), false, `${bad} must not spawn agy`);
   }
-  const medium = run({ env: { GEMINI_REVIEW_MODEL: 'gemini-4-argon-medium' } });
+  const medium = run({ env: { GEMINI_REVIEW_MODEL: 'gemini-4-carbon-medium' } });
   assert.equal(medium.status, 0, medium.stdout + medium.stderr);
-  assert.equal(sent().args[sent().args.indexOf('--model') + 1], 'gemini-4-argon-medium');
+  assert.equal(sent().args[sent().args.indexOf('--model') + 1], 'gemini-4-carbon-medium');
+});
+
+test('model and effort select one wire ID from flags, environment and aliases', () => {
+  const wire = (args, env) => {
+    const result = run({ args: ['--commit', small, ...args], env });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(!sent().args.includes('--effort'));
+    return sent().args[sent().args.indexOf('--model') + 1];
+  };
+  assert.equal(wire(['--model', 'carbon']), 'gemini-4-carbon-high');
+  assert.equal(wire(['--model=hydrogen', '--effort=low']), 'gemini-4-hydrogen-low');
+  assert.equal(wire(['--effort', 'xhigh']), 'gemini-4-neon-xhigh');
+  assert.equal(wire([], { GEMINI_REVIEW_MODEL: 'gemini-4-carbon', GEMINI_REVIEW_EFFORT: 'low' }), 'gemini-4-carbon-low');
+  assert.equal(wire(['--effort', 'medium'], { GEMINI_REVIEW_MODEL: 'gemini-4-neon-xhigh' }), 'gemini-4-neon-medium');
+  for (const [args, env] of [
+    [['--model', 'gemini-4-neon-high', '--effort', 'low'], {}],
+    [[], { GEMINI_REVIEW_MODEL: 'gemini-4-neon-high', GEMINI_REVIEW_EFFORT: 'low' }],
+    [['--effort', 'extreme'], {}],
+    [[], { GEMINI_REVIEW_MODEL: 'neon' }],
+  ]) {
+    assertError(run({ args: ['--commit', small, ...args], env }), /cannot review — GEMINI_REVIEW_(?:MODEL|EFFORT): /);
+    assert.equal(existsSync(capture), false, 'a refused selection must not spawn agy');
+  }
 });
 
 test('identity is verified from the init event', () => {
-  assertError(run({ scenario: 'mismatch' }), /requested "gemini-4-argon-high" but the init event reports "claude-opus-5-5-high"/);
+  assertError(run({ scenario: 'mismatch' }), /requested "gemini-4-neon-high" but the init event reports "claude-opus-5-5-high"/);
   assertError(run({ scenario: 'no-init' }), /no init event naming the session model/);
 });
 

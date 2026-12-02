@@ -144,7 +144,7 @@ in the pipeline is plain git.
 | `afk-glm-review` | Runs a GLM fallback role with bounded diff context. |
 | `afk-deepseek-review` | Runs an optional DeepSeek Flash (default) or V4 Pro snapshot-backed role. |
 | `afk-mimo-review` | Runs an optional MiMo V2.5 Pro Token Plan snapshot-backed role. |
-| `afk-gemini-review` | Runs an optional Gemini 4 Argon role through the signed-in Antigravity CLI (`agy`). |
+| `afk-gemini-review` | Runs an optional Gemini 4 role (Neon by default; Carbon or Hydrogen on request) through the signed-in Antigravity CLI (`agy`). |
 | `afk-agent-relay` | Offloads large reads or scoping work to an external model. |
 
 ## Pipeline
@@ -189,7 +189,7 @@ agent, but its read-only behaviour is likewise not enforced by construction.
 | `glm` | `glm-5.3` | Z.ai REST API (OpenAI protocol by default) | `ZAI_API_KEY` or `GLM_API_KEY` | 15 min |
 | `deepseek` | `deepseek-flash` (or `deepseek-v4-pro`) | DeepSeek REST API | `DEEPSEEK_REVIEW_API_KEY`, else `DEV_DEEPSEEK_API_KEY` | 15 min |
 | `mimo` | `mimo-v2.5-pro` | Xiaomi MiMo REST API | `MIMO_REVIEW_API_KEY`, else `DEV_MIMO_API_KEY` | 15 min |
-| `gemini` | `gemini-4-argon-high` | Antigravity CLI (`agy`), plan mode + sandbox | the CLI's own sign-in | 15 min |
+| `gemini` | `gemini-4-neon-high` | Antigravity CLI (`agy`), plan mode + sandbox | the CLI's own sign-in | 15 min |
 
 A REST reviewer model must be a pinned ID that contains a version digit,
 because a name without a version can move to another model without notice.
@@ -210,6 +210,14 @@ The Codex reviewer defaults to `gpt-6.1-sol` at `high` effort independently of
 the interactive session model. The Claude reviewer defaults to `claude-opus-5-5`
 at `high` effort. The `sol` and `opus` aliases select these respective model IDs.
 `CODEX_REVIEW_MODEL=gpt-6-astra` selects Astra for an explicitly assigned review; `--print-args` shows the resolved choice before a paid call.
+
+The Gemini reviewer defaults to Gemini 4 Neon at `high` effort. The `neon`,
+`carbon` and `hydrogen` aliases select a model, and `low`, `medium`, `high`,
+`xhigh` or `max` selects its effort — on the gate (`--model carbon --effort
+high`) or as role qualifiers (`-gemini carbon high`). `agy` runs the effort as
+part of the model ID, so the gate sends one composed ID such as
+`gemini-4-carbon-high`; a tier the model does not have is reported as an
+unavailable model.
 
 Kimi gets longer because it drives git itself rather than receiving a
 pre-injected diff. CLI availability and authentication probes are capped at 30
@@ -485,8 +493,10 @@ import credentials from any editor or extension.
 The Gemini gate needs no key: it drives the Antigravity CLI, which uses its own
 sign-in (run `agy` once). The installer puts the binary at `~/.gemini/bin/agy`;
 run `~/.gemini/bin/agy install` to add it to `PATH`, or set `GEMINI_GATE_BIN`.
-`GEMINI_REVIEW_MODEL` (default `gemini-4-argon-high`) accepts only a versioned
-`gemini-*` ID, because `agy` also serves other model families.
+`GEMINI_REVIEW_MODEL` (default `gemini-4-neon`) accepts only a versioned
+`gemini-*` ID, with or without its effort suffix, because `agy` also serves
+other model families and Orchestrator IDs that do not name the model that
+answers. `GEMINI_REVIEW_EFFORT` (default `high`) selects the tier.
 
 GLM defaults to the OpenAI Chat Completion protocol at the Coding Plan endpoint
 `https://api.z.ai/api/coding/paas/v4`. Set `GLM_REVIEW_PROTOCOL=anthropic` to

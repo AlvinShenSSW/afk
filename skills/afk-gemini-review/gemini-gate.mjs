@@ -22,6 +22,10 @@
 // showing delegation (a step type outside the observed allowlist, or an
 // agent/swarm tool) is refused — a delegated worker may run on any model.
 //
+// Model: the effort tier is part of the ID agy runs and echoes
+// (gemini-4-neon-high), so the selection is composed into that one ID and
+// `--effort` is never passed — it would leave the tier out of the init event.
+//
 // Usage:
 //   node gemini-gate.mjs                      # current branch vs default base
 //   node gemini-gate.mjs --base main          # vs an explicit base
@@ -29,6 +33,7 @@
 //   node gemini-gate.mjs --uncommitted        # staged/unstaged/untracked
 //   node gemini-gate.mjs --design <path>      # review a design doc
 //   node gemini-gate.mjs --implementer claude # declare who wrote the change
+//   node gemini-gate.mjs --model carbon --effort high  # neon | carbon | hydrogen, or a gemini-* ID
 //   node gemini-gate.mjs --print-args         # resolve and print argv; no model call
 //
 // Opt out with GEMINI_REVIEW_GATE=off. Skips cleanly (exit 0) when agy is
@@ -44,6 +49,7 @@ import {
   isGateDisabled, isSpawnTimeout, positiveIntEnv, reviewTimeoutMs,
 } from '../../lib/gate/env.mjs';
 import { guardFor } from '../../lib/gate/implementer.mjs';
+import { resolveReviewSelection } from '../../lib/gate/model-select.mjs';
 import { buildDesignReviewPrompt, buildReviewPrompt } from '../../lib/gate/prompt.mjs';
 import { createReceiptProtocol } from '../../lib/gate/review-receipt.mjs';
 import { loadReviewContext } from '../../lib/gate/review-context.mjs';
@@ -51,10 +57,6 @@ import { gateWorkDir } from '../../lib/gate/workdir.mjs';
 import { resolveCliBin, spawnCli, UNSAFE_SHELL_ARG } from '../../lib/gate/spawn.mjs';
 import { collectDiff, parseTarget, readDesign, validateTarget } from '../../lib/gate/target.mjs';
 
-const MODEL_DEFAULT = 'gemini-4-argon-high';
-// A versioned Gemini ID and nothing else: agy also offers claude-* and gpt-*
-// models, and a shell-unsafe character could never be carried to a shim.
-const MODEL_PATTERN = /^gemini-[A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$/;
 // The step types a review was observed to produce. Delegation surfaced as
 // `subagent`; anything unobserved fails visible rather than passing as Gemini.
 const ALLOWED_STEPS = new Set(['user_input', 'agent_response', 'tool']);
@@ -67,9 +69,14 @@ const { receipt, protocol, argv: receiptArgs } = createReceiptProtocol({
 });
 const { emitSkip, emitError, emitVerifiedReview, emitPreview } = protocol;
 
-// The effort is part of the model ID (gemini-4-argon-low/medium/high).
-const model = (process.env.GEMINI_REVIEW_MODEL || '').trim() || MODEL_DEFAULT;
-receipt.capture({ selection: { model, effort: null } });
+let selection;
+try {
+  selection = resolveReviewSelection({ family: 'gemini', argv: receiptArgs });
+} catch (error) {
+  emitError(`cannot review — ${error.message}`, 1);
+}
+const { model, effort } = selection;
+receipt.capture({ selection });
 
 // A target that could not be parsed, or a design target naming a missing
 // document, is a caller error that must surface even when the gate is off.
@@ -89,7 +96,7 @@ if (isGateDisabled('GEMINI_REVIEW_GATE')) {
   emitSkip('Gemini gate disabled via GEMINI_REVIEW_GATE.');
 }
 
-const userArgs = receiptArgs;
+const userArgs = selection.argv;
 const printArgsOnly = userArgs.includes('--print-args');
 const printPromptOnly = userArgs.includes('--print-prompt');
 
@@ -111,13 +118,6 @@ if (!isDesign) {
 }
 
 receipt.capture({ target });
-
-if (!MODEL_PATTERN.test(model)) {
-  emitError(
-    `cannot review — GEMINI_REVIEW_MODEL "${model}" is not a versioned Gemini model ID. agy also serves other families, so only a gemini-* ID with a version digit (e.g. ${MODEL_DEFAULT}) can keep this role independent. Run \`agy models\` for the IDs this account offers.`,
-    1,
-  );
-}
 
 // What the reviewer may do, stated honestly: headless plan mode auto-denies
 // search and listing (they need command permission), so the reviewer reads
@@ -201,6 +201,8 @@ if (printArgsOnly) {
     bin,
     reviewCwd,
     model,
+    effort,
+    selectionSources: selection.sources,
     kind: target.kind,
     base: target.base ?? null,
     commit: target.commit ?? null,
@@ -299,7 +301,7 @@ if (result && typeof result === 'object' && result.status !== 'SUCCESS') {
     emitSkip(`agy is not signed in — run \`agy\` once to sign in, or set GEMINI_REVIEW_GATE=off. ${detail}`);
   }
   if (/not recognized as a known model|model .*not (?:available|found|supported)/i.test(detail)) {
-    emitSkip(`Configured model "${model}" is not offered to this agy account — run \`agy models\` and set GEMINI_REVIEW_MODEL to a listed gemini-* ID. ${detail}`);
+    emitSkip(`Configured model "${model}" is not offered to this agy account — run \`agy models\` and select a listed gemini-* model and effort tier (--model/--effort, or GEMINI_REVIEW_MODEL/GEMINI_REVIEW_EFFORT). ${detail}`);
   }
   if (/\b429\b|rate.?limit|quota|resource.?exhausted/i.test(detail)) {
     emitSkip(`Gemini is rate-limited or out of quota — this gate cannot run right now; the next gate in priority should take its place. ${detail}`);
