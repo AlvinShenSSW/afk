@@ -1322,3 +1322,42 @@ test('auto-selected agy dispatches the probed absolute executable instead of a s
     }
   });
 });
+
+test('explicit --backend agy or saved agy pref skips instead of spawning an untrusted relative-PATH checkout binary', {
+  skip: process.platform === 'win32' ? 'POSIX relative PATH shadowing test' : false,
+}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'claude-cx4-'));
+  try {
+    const relTools = join(repoRoot, 'rel-tools-cx4');
+    mkdirSync(relTools, { recursive: true });
+    const marker = join(dir, 'untrusted-ran');
+    const fakeAgy = join(relTools, 'agy');
+    writeFileSync(fakeAgy, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+    chmodSync(fakeAgy, 0o755);
+
+    const prefsPath = join(dir, 'prefs.json');
+    writeClaudeBackendPref('agy', { env: { AFK_MACHINE_PREFS_PATH: prefsPath } });
+
+    try {
+      const viaFlag = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT, '--backend', 'agy'],
+        env: { PATH: './rel-tools-cx4:/usr/bin:/bin' },
+      });
+      assert.equal(viaFlag.status, 0, viaFlag.stdout + viaFlag.stderr);
+      assert.match(viaFlag.stdout, /SKIPPED: Antigravity CLI \(agy\) not found/);
+      assert.equal(existsSync(marker), false, '--backend agy must not spawn untrusted relative-PATH binary');
+
+      const viaPref = runRawGate({
+        args: ['--implementer', 'gemini', '--commit', TEST_COMMIT],
+        env: { PATH: './rel-tools-cx4:/usr/bin:/bin', AFK_MACHINE_PREFS_PATH: prefsPath },
+      });
+      assert.equal(viaPref.status, 0, viaPref.stdout + viaPref.stderr);
+      assert.match(viaPref.stdout, /SKIPPED: Antigravity CLI \(agy\) not found/);
+      assert.equal(existsSync(marker), false, 'saved agy preference must not spawn untrusted relative-PATH binary');
+    } finally {
+      rmSync(relTools, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

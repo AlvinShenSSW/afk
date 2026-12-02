@@ -275,7 +275,9 @@ const altBackendNote = alternativeBackend
 const withAlt = (message) => (altBackendNote ? `${message} ${altBackendNote}` : message);
 
 // ── Dispatch: Antigravity CLI (`agy`) backend ───────────────────────────────
+const notInstalledAgy = 'Antigravity CLI (agy) not found — install `agy` and put it on PATH, or set CLAUDE_AGY_BIN to its path; set CLAUDE_REVIEW_GATE=off to disable this gate.';
 if (backend === 'agy') {
+  if (backendResolution.unavailable) emitSkip(withAlt(notInstalledAgy));
   runAgyReview({
     bin,
     args,
@@ -289,7 +291,7 @@ if (backend === 'agy') {
     isDesign,
     timeoutMs,
     printTimeoutSeconds: agyInvocation.printTimeoutSeconds,
-    notInstalledMessage: 'Antigravity CLI (agy) not found — install `agy` and put it on PATH, or set CLAUDE_AGY_BIN to its path; set CLAUDE_REVIEW_GATE=off to disable this gate.',
+    notInstalledMessage: notInstalledAgy,
     disableEnvVar: 'CLAUDE_REVIEW_GATE',
     timeoutEnvVar: 'CLAUDE_REVIEW_TIMEOUT_MS',
     modelPatternHint: 'claude-*',
@@ -303,7 +305,7 @@ if (backend === 'agy') {
 }
 
 // ── Dispatch: native Claude Code CLI (`claude`) backend ─────────────────────
-const notInstalledClaude = backendResolution.unavailable
+const notInstalledClaude = backendResolution.neitherInstalled
   ? 'Claude CLI not installed (see https://claude.com/claude-code) and Antigravity CLI (agy) not found on PATH, or set CLAUDE_REVIEW_GATE=off to disable this gate.'
   : withAlt('Claude CLI not installed (see https://claude.com/claude-code), or set CLAUDE_REVIEW_GATE=off to disable this gate.');
 
