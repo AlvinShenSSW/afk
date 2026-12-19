@@ -15,6 +15,7 @@ import { join } from 'node:path';
 
 import { after, before, test } from 'node:test';
 
+import { AGY_READONLY_SETTINGS_PATH } from '../lib/gate/agy.mjs';
 import { verifyReviewerIdentity } from '../lib/gate/model-identity.mjs';
 import { writeClaudeBackendPref } from '../lib/gate/machine-prefs.mjs';
 import { checkReviewReceipts } from '../lib/gate/review-receipt.mjs';
@@ -1040,7 +1041,8 @@ test('claude gate runs via agy backend with composed wire model, NDJSON stdin, a
     const sent = JSON.parse(readFileSync(capture, 'utf8'));
     assert.deepEqual(sent.args, [
       '--input-format', 'stream-json', '--output-format', 'stream-json',
-      '--model', 'claude-opus-5-5-high', '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
+      '--model', 'claude-opus-5-5-high', '--settings', AGY_READONLY_SETTINGS_PATH,
+      '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
     ]);
     const payload = JSON.parse(sent.stdin.trim());
     assert.equal(payload.event, 'user');
