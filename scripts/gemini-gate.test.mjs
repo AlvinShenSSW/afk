@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 
+import { AGY_READONLY_SETTINGS_PATH } from '../lib/gate/agy.mjs';
 import { createReviewFixture, gateTestEnv, spawnGate } from './gate-test-env.mjs';
 
 const fixture = createReviewFixture();
@@ -111,7 +112,8 @@ test('argv is exactly the stream-json, plan-mode, sandboxed invocation with no p
   const { args, stdin } = sent();
   assert.deepEqual(args, [
     '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--model', 'gemini-4-neon-high', '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
+    '--model', 'gemini-4-neon-high', '--settings', AGY_READONLY_SETTINGS_PATH,
+    '--mode', 'plan', '--sandbox', '--print-timeout', '900s',
   ]);
   assert.ok(!args.includes('--disable-slash-commands'), 'that flag switches plan mode off');
   assert.ok(!args.includes('--effort'), 'a separate effort is absent from the init event');
@@ -123,7 +125,7 @@ test('argv is exactly the stream-json, plan-mode, sandboxed invocation with no p
   assert.match(message.message.content, /Review the single commit/);
   assert.match(message.message.content, /Review fixture, revised/);
   assert.match(message.message.content, /do not start subagents or swarms, and do not create plans or artifacts/);
-  assert.ok(args.join(' ').length < 200, 'the prompt never travels on argv');
+  assert.ok(args.join(' ').length < 200 + AGY_READONLY_SETTINGS_PATH.length, 'the prompt never travels on argv');
 });
 
 test('--print-args reports the resolved invocation without spawning agy', () => {
